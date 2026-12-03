@@ -88,12 +88,28 @@ todas las sesiones.
 
 ## Crear proyectos
 
-OpenCode registra carpetas existentes; no crea el directorio al añadir un
-proyecto. Si el path no existe, la web devuelve un error de lectura. Crea primero
-la carpeta:
+OpenCode registra carpetas existentes; el selector de proyectos no crea
+directorios. Si el path no existe, la web devuelve un error de lectura. Hay dos
+formas de crear la carpeta:
+
+### Desde la propia UI
+
+1. Abre el proyecto `/data/workspace` (ya está registrado en el servidor).
+2. En el composer pulsa el botón `!` para entrar en modo shell y ejecuta:
+
+   ```bash
+   mkdir -p /data/workspace/nuevo-proyecto
+   ```
+
+3. Vuelve a añadir el proyecto desde la web con el path
+   `/data/workspace/nuevo-proyecto`.
+
+También puedes usar la terminal integrada de OpenCode si la tienes abierta.
+
+### Desde kubectl
 
 ```bash
-kubectl -n opencode exec deploy/opencode -- mkdir -p '/data/workspace/mi-proyecto'
+kubectl -n opencode exec deploy/opencode -- mkdir -p '/data/workspace/nuevo-proyecto'
 ```
 
 Después añade ese path como proyecto desde la web.
