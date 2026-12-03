@@ -86,6 +86,18 @@ Cualquier variable del Secret se inyecta en el servidor. Algunos nombres útiles
 Las sesiones de la web duran 30 días. Si cambias `OPENCODE_PASSWORD`, se cierran
 todas las sesiones.
 
+## Crear proyectos
+
+OpenCode registra carpetas existentes; no crea el directorio al añadir un
+proyecto. Si el path no existe, la web devuelve un error de lectura. Crea primero
+la carpeta:
+
+```bash
+kubectl -n opencode exec deploy/opencode -- mkdir -p '/data/workspace/mi-proyecto'
+```
+
+Después añade ese path como proyecto desde la web.
+
 ## Enlace de emparejamiento
 
 Los enlaces son de un solo uso y caducan a los 5 minutos. Para generar uno
