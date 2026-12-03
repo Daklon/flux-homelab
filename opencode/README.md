@@ -86,6 +86,21 @@ Cualquier variable del Secret se inyecta en el servidor. Algunos nombres útiles
 Las sesiones de la web duran 30 días. Si cambias `OPENCODE_PASSWORD`, se cierran
 todas las sesiones.
 
+## Enlace de emparejamiento
+
+Los enlaces son de un solo uso y caducan a los 5 minutos. Para generar uno
+contra el servidor desplegado:
+
+```bash
+kubectl -n opencode exec deploy/opencode -- sh -c '
+  export OPENCODE_PASSWORD="${OPENCODE_PASSWORD:-$(cat /data/home/.opencode-password)}"
+  code=$(opencode api --server http://127.0.0.1:4096 POST /api/pair | sed -n "s/.*\"code\":\"\([^\"]*\)\".*/\1/p")
+  echo "https://opencode.plasm.es/auth/connect/${code}"
+'
+```
+
+Abre el enlace en el navegador del dispositivo o pégalo en la app de OpenCode.
+
 ## Operación
 
 ```bash
