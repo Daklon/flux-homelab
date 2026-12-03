@@ -15,6 +15,7 @@ resources:
   #- kube-prometheus-stack/
   - openweb-ui/
   - openclaw/
+  - opencode/
   - omada
   # - authentik/
   - home-tasks
