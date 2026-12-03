@@ -39,28 +39,34 @@ data:
 
     # The official image is a minimal Alpine image and does not ship git or
     # common build tools. Install a base toolchain into the persistent volume
-    # once, so it survives pod restarts. The marker file makes sure we reinstall
-    # when the base image moves to a new Alpine release.
+    # once, so it survives pod restarts. The marker files make sure we reinstall
+    # when the base image moves to a new Alpine release or when this list changes.
     SYSROOT=/data/sysroot
+    TOOLCHAIN_VERSION=2
     ALPINE_RELEASE="$(cat /etc/alpine-release)"
-    if [ ! -x "$SYSROOT/usr/bin/git" ] || [ "$(cat "$SYSROOT/.alpine-release" 2>/dev/null || true)" != "$ALPINE_RELEASE" ]; then
-      echo "Installing base toolchain for Alpine $ALPINE_RELEASE into $SYSROOT"
+    NEED_INSTALL=0
+    if [ ! -x "$SYSROOT/usr/bin/git" ] \
+      || [ "$(cat "$SYSROOT/.alpine-release" 2>/dev/null || true)" != "$ALPINE_RELEASE" ] \
+      || [ "$(cat "$SYSROOT/.toolchain-version" 2>/dev/null || true)" != "$TOOLCHAIN_VERSION" ]; then
+      NEED_INSTALL=1
+      echo "Installing base toolchain version $TOOLCHAIN_VERSION for Alpine $ALPINE_RELEASE into $SYSROOT"
       rm -rf "$SYSROOT"
-      mkdir -p "$SYSROOT/etc/apk/keys" "$SYSROOT/dev"
+      mkdir -p "$SYSROOT/etc/apk/keys" "$SYSROOT/dev" "$SYSROOT/usr/local/bin"
       cp -a /etc/apk/keys/. "$SYSROOT/etc/apk/keys/"
       # Some Alpine post-install scripts write to /dev/null.
       [ -e "$SYSROOT/dev/null" ] || mknod -m 666 "$SYSROOT/dev/null" c 1 3 || true
       apk add --no-cache --root "$SYSROOT" --initdb \
         --repositories-file /etc/apk/repositories \
         --keys-dir /etc/apk/keys \
-        git openssh-client curl bash jq \
+        git openssh-client curl bash jq unzip \
         nodejs npm python3 py3-pip \
-        build-base make gcc g++ musl-dev linux-headers
-      echo "$ALPINE_RELEASE" > "$SYSROOT/.alpine-release"
+        build-base make gcc g++ musl-dev linux-headers \
+        aws-cli glab github-cli
     fi
 
-    export PATH="$SYSROOT/usr/bin:$SYSROOT/usr/sbin:$SYSROOT/bin:$SYSROOT/sbin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    export PATH="$SYSROOT/usr/local/bin:$SYSROOT/usr/bin:$SYSROOT/usr/sbin:$SYSROOT/bin:$SYSROOT/sbin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     export LD_LIBRARY_PATH="$SYSROOT/usr/lib:$SYSROOT/lib"
+    export PYTHONHOME="$SYSROOT/usr"
     export GIT_EXEC_PATH="$SYSROOT/usr/libexec/git-core"
     export GIT_TEMPLATE_DIR="$SYSROOT/usr/share/git-core/templates"
     export SSL_CERT_FILE="$SYSROOT/etc/ssl/certs/ca-certificates.crt"
@@ -72,6 +78,38 @@ data:
     export GOPATH="$HOME/go"
     export PIP_USER=1
     export PIP_BREAK_SYSTEM_PACKAGES=1
+
+    # aws-cli (and other Python entry points) use /usr/bin/python3 in their
+    # shebang. Point it at the Python from the persistent sysroot.
+    ln -sf "$SYSROOT/usr/bin/python3" /usr/bin/python3
+    ln -sf "$SYSROOT/usr/bin/python3" /usr/bin/python
+
+    if [ "$NEED_INSTALL" = "1" ]; then
+      # Terraform is not packaged by Alpine, so fetch the official static
+      # binary and verify it against HashiCorp's published checksums.
+      TERRAFORM_VERSION=1.17.3
+      case "$(uname -m)" in
+        x86_64|amd64) TERRAFORM_ARCH=amd64 ;;
+        aarch64|arm64) TERRAFORM_ARCH=arm64 ;;
+        armv7l) TERRAFORM_ARCH=arm ;;
+        i386|i686) TERRAFORM_ARCH=386 ;;
+        *) echo "Unsupported architecture for Terraform: $(uname -m)" >&2; exit 1 ;;
+      esac
+      TERRAFORM_ZIP="terraform_${TERRAFORM_VERSION}_linux_${TERRAFORM_ARCH}.zip"
+      TERRAFORM_TMP="$(mktemp -d)"
+      echo "Installing Terraform $TERRAFORM_VERSION ($TERRAFORM_ARCH)"
+      curl -fsSL -o "$TERRAFORM_TMP/$TERRAFORM_ZIP" \
+        "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/${TERRAFORM_ZIP}"
+      curl -fsSL -o "$TERRAFORM_TMP/SHA256SUMS" \
+        "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_SHA256SUMS"
+      (cd "$TERRAFORM_TMP" && grep " ${TERRAFORM_ZIP}$" SHA256SUMS | sha256sum -c -)
+      unzip -o "$TERRAFORM_TMP/$TERRAFORM_ZIP" -d "$SYSROOT/usr/local/bin" >/dev/null
+      chmod +x "$SYSROOT/usr/local/bin/terraform"
+      rm -rf "$TERRAFORM_TMP"
+
+      echo "$ALPINE_RELEASE" > "$SYSROOT/.alpine-release"
+      echo "$TOOLCHAIN_VERSION" > "$SYSROOT/.toolchain-version"
+    fi
 
     # Prefer a password from the optional `opencode-env` Secret. Otherwise
     # generate one and keep it in the volume so web/app sessions survive

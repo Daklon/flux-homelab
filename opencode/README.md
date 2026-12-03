@@ -22,10 +22,26 @@ Todo vive en el PVC `opencode-data` (50Gi, `openebs-hostpath`, montado en
 | `/data/sysroot` | Toolchain base instalado en el primer arranque |
 | `/data/home/.opencode-password` | Contraseña generada (si no se usa un Secret) |
 
-El primer arranque instala en `/data/sysroot` un toolchain base (git,
-openssh-client, curl, bash, jq, nodejs, npm, python3, pip y build tools). Puede
-tardar unos minutos; los arranques siguientes son rápidos y no vuelven a
-descargarlo mientras no cambie la versión de Alpine de la imagen.
+El primer arranque instala en `/data/sysroot` un toolchain base:
+
+- git, openssh-client, curl, bash, jq, unzip
+- nodejs + npm, python3 + pip
+- aws-cli, glab (GitLab CLI) y github-cli (`gh`)
+- terraform (binario oficial, versión fijada en el script)
+- build-base, make, gcc/g++, musl-dev y linux-headers
+
+Puede tardar unos minutos; los arranques siguientes son rápidos. El toolchain
+se reinstala automáticamente si cambia la versión de Alpine de la imagen o si se
+sube `TOOLCHAIN_VERSION` en el script de arranque.
+
+Comandos disponibles:
+
+```bash
+terraform version
+aws --version
+gh --version
+glab --version
+```
 
 Las herramientas que instales después con `npm`, `pip`, `cargo`, `go`, etc.
 también se guardan en el PVC gracias a `HOME=/data/home` y a los prefijos
