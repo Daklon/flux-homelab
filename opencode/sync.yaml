@@ -1,0 +1,204 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: opencode
+---
+# Single persistent volume with the whole state:
+#   /data/home      -> sessions, config, git credentials, tool caches
+#   /data/workspace -> git clones and project files
+#   /data/sysroot   -> base toolchain installed on first start (git, node, python...)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: opencode-data
+  namespace: opencode
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: openebs-hostpath
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opencode-startup
+  namespace: opencode
+data:
+  start.sh: |
+    #!/bin/sh
+    set -eu
+
+    # Keep the whole agent state inside the persistent volume.
+    export HOME=/data/home
+    export WORKSPACE=/data/workspace
+    mkdir -p "$HOME" "$WORKSPACE"
+    cd "$WORKSPACE"
+
+    # The official image is a minimal Alpine image and does not ship git or
+    # common build tools. Install a base toolchain into the persistent volume
+    # once, so it survives pod restarts. The marker file makes sure we reinstall
+    # when the base image moves to a new Alpine release.
+    SYSROOT=/data/sysroot
+    ALPINE_RELEASE="$(cat /etc/alpine-release)"
+    if [ ! -x "$SYSROOT/usr/bin/git" ] || [ "$(cat "$SYSROOT/.alpine-release" 2>/dev/null || true)" != "$ALPINE_RELEASE" ]; then
+      echo "Installing base toolchain for Alpine $ALPINE_RELEASE into $SYSROOT"
+      rm -rf "$SYSROOT"
+      mkdir -p "$SYSROOT/etc/apk/keys" "$SYSROOT/dev"
+      cp -a /etc/apk/keys/. "$SYSROOT/etc/apk/keys/"
+      # Some Alpine post-install scripts write to /dev/null.
+      [ -e "$SYSROOT/dev/null" ] || mknod -m 666 "$SYSROOT/dev/null" c 1 3 || true
+      apk add --no-cache --root "$SYSROOT" --initdb \
+        --repositories-file /etc/apk/repositories \
+        --keys-dir /etc/apk/keys \
+        git openssh-client curl bash jq \
+        nodejs npm python3 py3-pip \
+        build-base make gcc g++ musl-dev linux-headers
+      echo "$ALPINE_RELEASE" > "$SYSROOT/.alpine-release"
+    fi
+
+    export PATH="$SYSROOT/usr/bin:$SYSROOT/usr/sbin:$SYSROOT/bin:$SYSROOT/sbin:$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    export LD_LIBRARY_PATH="$SYSROOT/usr/lib:$SYSROOT/lib"
+    export GIT_EXEC_PATH="$SYSROOT/usr/libexec/git-core"
+    export GIT_TEMPLATE_DIR="$SYSROOT/usr/share/git-core/templates"
+    export SSL_CERT_FILE="$SYSROOT/etc/ssl/certs/ca-certificates.crt"
+
+    # Make language package managers write to the persistent volume too.
+    export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+    export BUN_INSTALL="$HOME/.bun"
+    export CARGO_HOME="$HOME/.cargo"
+    export GOPATH="$HOME/go"
+    export PIP_USER=1
+    export PIP_BREAK_SYSTEM_PACKAGES=1
+
+    # Prefer a password from the optional `opencode-env` Secret. Otherwise
+    # generate one and keep it in the volume so web/app sessions survive
+    # restarts. Read it with:
+    #   kubectl -n opencode exec deploy/opencode -- cat /data/home/.opencode-password
+    if [ -z "${OPENCODE_PASSWORD:-}" ]; then
+      PASSWORD_FILE="$HOME/.opencode-password"
+      if [ ! -s "$PASSWORD_FILE" ]; then
+        umask 077
+        head -c 32 /dev/urandom | base64 | tr -d '\n' > "$PASSWORD_FILE"
+      fi
+      OPENCODE_PASSWORD="$(cat "$PASSWORD_FILE")"
+      export OPENCODE_PASSWORD
+    fi
+
+    exec opencode serve --hostname 0.0.0.0 --port 4096
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opencode
+  namespace: opencode
+  labels:
+    app.kubernetes.io/name: opencode
+spec:
+  replicas: 1
+  # ReadWriteOnce volume: make sure the old pod is gone before starting a new one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opencode
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opencode
+    spec:
+      containers:
+        - name: opencode
+          image: ghcr.io/anomalyco/opencode:2.4.4
+          command: ["/bin/sh", "/opt/opencode/start.sh"]
+          ports:
+            - name: http
+              containerPort: 4096
+              protocol: TCP
+          envFrom:
+            # Optional. Create it to override the generated password or to pass
+            # provider API keys, e.g. ANTHROPIC_API_KEY or GITHUB_TOKEN.
+            - secretRef:
+                name: opencode-env
+                optional: true
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: startup
+              mountPath: /opt/opencode/start.sh
+              subPath: start.sh
+              readOnly: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: 4
+              memory: 8Gi
+          startupProbe:
+            tcpSocket:
+              port: http
+            # First start installs the toolchain, so allow up to 10 minutes.
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            failureThreshold: 6
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: opencode-data
+        - name: startup
+          configMap:
+            name: opencode-startup
+            defaultMode: 0755
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opencode
+  namespace: opencode
+  labels:
+    app.kubernetes.io/name: opencode
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: opencode
+  ports:
+    - name: http
+      port: 4096
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: opencode
+  namespace: opencode
+  annotations:
+    cert-manager.io/cluster-issuer: ovh
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - opencode.plasm.es
+      secretName: opencode-plasm-es-tls
+  rules:
+    - host: opencode.plasm.es
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: opencode
+                port:
+                  name: http
