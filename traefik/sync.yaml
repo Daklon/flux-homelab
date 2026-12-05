@@ -132,3 +132,9 @@ spec:
         protocol: TCP
         expose:
           default: true
+      whisper:
+        port: 10300
+        exposedPort: 10300
+        protocol: TCP
+        expose:
+          default: true

@@ -1,0 +1,14 @@
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: whisper
+  namespace: whisper
+spec:
+  entryPoints:
+    - whisper
+  routes:
+    - match: HostSNI(`*`)
+      services:
+        - name: whisper
+          port: 10300
+          nativeLB: true

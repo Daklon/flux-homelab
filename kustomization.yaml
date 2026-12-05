@@ -20,3 +20,4 @@ resources:
   # - authentik/
   - home-tasks
   - gitlab-runner/
+  - whisper/
