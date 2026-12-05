@@ -15,10 +15,9 @@ resources:
   - frigate/
   #- kube-prometheus-stack/
   - openweb-ui/
-  - openclaw/
   - opencode/
   - omada
-  # - authentik/
+  - authentik/
   - home-tasks
   - gitlab-runner/
   - whisper/
