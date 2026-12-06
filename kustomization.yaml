@@ -21,3 +21,4 @@ resources:
   - home-tasks
   - gitlab-runner/
   - whisper/
+  - vaultwarden/
