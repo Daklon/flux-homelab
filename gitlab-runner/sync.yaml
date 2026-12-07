@@ -30,7 +30,7 @@ spec:
       retries: 1
   interval: 10m0s
   values:
-    concurrency: 2
+    concurrency: 6
     url: https://gitlab.com
     tags:
       - linux
@@ -145,9 +145,6 @@ spec:
     logLevel: info
     unregisterRunners: true
 
-    nodeSelector:
-      kubernetes.io/hostname: master2
-
     runners:
       secret: gitlab-runner-2-secret
       runUntagged: false
@@ -167,9 +164,6 @@ spec:
             pull_policy = "if-not-present"
             poll_interval = 5
             poll_timeout = 600
-
-            [runners.kubernetes.node_selector]
-              "kubernetes.io/hostname" = "master2"
 
     rbac:
       create: false
