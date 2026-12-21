@@ -22,3 +22,4 @@ resources:
   - gitlab-runner/
   - whisper/
   - vaultwarden/
+  - nexo-agent-sync.yaml

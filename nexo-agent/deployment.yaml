@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nexo-agent
+  namespace: nexo
+  labels:
+    app.kubernetes.io/name: nexo-agent
+spec:
+  # Un agente por Deployment: cada uno tiene su propia IP WireGuard y su PVC RWO.
+  # Para añadir más agentes, crear otro Deployment con proxy_id/IP/clave propios.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: nexo-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: nexo-agent
+    spec:
+      imagePullSecrets:
+        - name: gitlab-registry
+      containers:
+        - name: agent
+          # Valor sustituido por Flux desde el secreto SOPS nexo-agent-vars.
+          image: "${NEXO_IMAGE}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AGENT_PROXY_ID
+              value: agente-k8s-1
+            - name: AGENT_EGRESS_IP
+              value: "${AGENT_EGRESS_IP}"
+            - name: AGENT_GATEWAY_URL
+              value: "${AGENT_GATEWAY_URL}"
+            - name: AGENT_TOKEN
+              value: "${AGENT_TOKEN}"
+            - name: AGENT_BIND_HOST
+              value: "${AGENT_BIND_HOST}"
+            - name: AGENT_PORT
+              value: "28474"
+            - name: AGENT_WIREGUARD_ENABLED
+              value: "true"
+            - name: AGENT_WIREGUARD_INTERFACE
+              value: "wg0"
+            - name: AGENT_WIREGUARD_ADDRESS
+              value: "${AGENT_WIREGUARD_ADDRESS}"
+            - name: AGENT_WIREGUARD_GATEWAY_ADDRESS
+              value: "${AGENT_WIREGUARD_GATEWAY_ADDRESS}"
+            - name: AGENT_WIREGUARD_ENDPOINT
+              value: "${AGENT_WIREGUARD_ENDPOINT}"
+            - name: AGENT_WIREGUARD_GATEWAY_PUBLIC_KEY
+              value: "${AGENT_WIREGUARD_GATEWAY_PUBLIC_KEY}"
+            - name: AGENT_WIREGUARD_KEY_FILE
+              value: "/var/lib/nexo-agent/wg.key"
+            - name: AGENT_WIREGUARD_PUBLIC_KEY_FILE
+              value: "/var/lib/nexo-agent/wg.pub"
+            - name: AGENT_WIREGUARD_ROTATE_SEG
+              value: "2592000"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              add:
+                - NET_ADMIN
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/nexo-agent
+            - name: tun
+              mountPath: /dev/net/tun
+          startupProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import os, urllib.request
+                  host = os.environ["AGENT_BIND_HOST"]
+                  port = os.environ.get("AGENT_PORT", "28474")
+                  urllib.request.urlopen(f"http://{host}:{port}/health", timeout=2)
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import os, urllib.request
+                  host = os.environ["AGENT_BIND_HOST"]
+                  port = os.environ.get("AGENT_PORT", "28474")
+                  urllib.request.urlopen(f"http://{host}:{port}/health", timeout=2)
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import os, urllib.request
+                  host = os.environ["AGENT_BIND_HOST"]
+                  port = os.environ.get("AGENT_PORT", "28474")
+                  urllib.request.urlopen(f"http://{host}:{port}/health", timeout=2)
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: nexo-agent-data
+        - name: tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice
