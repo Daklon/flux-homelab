@@ -26,6 +26,15 @@ spec:
           # Valor sustituido por Flux desde el secreto SOPS nexo-agent-vars.
           image: "${NEXO_IMAGE}"
           imagePullPolicy: IfNotPresent
+          # Al reiniciar el contenedor dentro del mismo pod, la interfaz wg0 del
+          # intento anterior permanece en el network namespace. Se limpia antes
+          # de arrancar para que wg-quick no falle con "already exists".
+          command:
+            - /bin/sh
+            - -c
+            - |
+              ip link del "$AGENT_WIREGUARD_INTERFACE" 2>/dev/null || true
+              exec /app/scripts/start_agent.sh
           env:
             - name: AGENT_PROXY_ID
               value: agente-k8s-1
@@ -78,6 +87,7 @@ spec:
                   port = os.environ.get("AGENT_PORT", "28474")
                   urllib.request.urlopen(f"http://{host}:{port}/health", timeout=2)
             periodSeconds: 5
+            timeoutSeconds: 10
             failureThreshold: 30
           readinessProbe:
             exec:
@@ -90,7 +100,7 @@ spec:
                   port = os.environ.get("AGENT_PORT", "28474")
                   urllib.request.urlopen(f"http://{host}:{port}/health", timeout=2)
             periodSeconds: 15
-            timeoutSeconds: 5
+            timeoutSeconds: 10
             failureThreshold: 3
           livenessProbe:
             exec:
@@ -103,7 +113,7 @@ spec:
                   port = os.environ.get("AGENT_PORT", "28474")
                   urllib.request.urlopen(f"http://{host}:{port}/health", timeout=2)
             periodSeconds: 30
-            timeoutSeconds: 5
+            timeoutSeconds: 10
             failureThreshold: 5
           resources:
             requests:
